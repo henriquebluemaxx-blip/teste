@@ -1,73 +1,192 @@
-# React + TypeScript + Vite
+# 🎬 HLS Streaming com Firebase Storage (Guia Completo)
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+## 🚀 Visão Geral
 
-Currently, two official plugins are available:
+Este projeto implementa um sistema de streaming de vídeo utilizando:
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+* Firebase Storage (armazenamento)
+* Firestore (metadados)
+* React + HLS.js (player)
 
-## React Compiler
+O ponto principal é permitir upload via frontend e reprodução de vídeos HLS (.m3u8 + .ts) sem backend.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+---
 
-## Expanding the ESLint configuration
+## ❌ Problema Inicial
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
+Arquivos `.m3u8` normalmente usam caminhos relativos:
 
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+```m3u8
+segment_000.ts
+segment_001.ts
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+Isso NÃO funciona no Firebase Storage porque:
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+* Os arquivos `.ts` exigem URLs com token
+* O Storage não resolve caminhos relativos
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+---
+
+## ✅ Solução Implementada
+
+Reescrever o arquivo `.m3u8` automaticamente após o upload.
+
+---
+
+## 🔥 Fluxo Completo
+
+1. Upload dos arquivos via frontend
+2. Upload dos segmentos `.ts`
+3. Obter URL de cada segmento (`getDownloadURL`)
+4. Ler conteúdo do `.m3u8`
+5. Substituir nomes dos segmentos pelas URLs completas
+6. Fazer upload do `.m3u8` atualizado
+7. Salvar URL final no Firestore
+8. Player consome o `.m3u8`
+
+---
+
+## 🧠 Regra de Ouro
+
+> HLS precisa de caminhos acessíveis publicamente
+
+✔ Use URLs completas
+❌ Nunca use caminhos relativos com Firebase Storage
+
+---
+
+## 🛠️ Implementação
+
+### 1. Upload dos arquivos
+
+* Separar `.m3u8` dos `.ts`
+* Fazer upload apenas dos `.ts` inicialmente
+
+---
+
+### 2. Obter URLs dos segmentos
+
+```ts
+const url = await getDownloadURL(storageRef);
 ```
+
+---
+
+### 3. Ler o `.m3u8`
+
+```ts
+const content = await file.text();
+```
+
+---
+
+### 4. Reescrever o `.m3u8`
+
+```ts
+let updated = content;
+
+Object.keys(segmentUrls).forEach((fileName) => {
+  updated = updated.replaceAll(fileName, segmentUrls[fileName]);
+});
+```
+
+---
+
+### 5. Upload do `.m3u8` corrigido
+
+```ts
+await uploadBytesResumable(ref, new Blob([updated]));
+```
+
+---
+
+### 6. Salvar no Firestore
+
+```ts
+await addDoc(collection(db, "videos"), {
+  title,
+  description,
+  url: finalUrl,
+  createdAt: new Date(),
+});
+```
+
+---
+
+## 🎬 Player (HLS.js)
+
+```ts
+const hls = new Hls();
+hls.loadSource(src);
+hls.attachMedia(video);
+```
+
+---
+
+## ⚠️ Tratamento de Erros (Importante)
+
+```ts
+hls.on(Hls.Events.ERROR, (event, data) => {
+  if (data.fatal) {
+    switch (data.type) {
+      case Hls.ErrorTypes.NETWORK_ERROR:
+        hls.startLoad();
+        break;
+      case Hls.ErrorTypes.MEDIA_ERROR:
+        hls.recoverMediaError();
+        break;
+      default:
+        hls.destroy();
+        break;
+    }
+  }
+});
+```
+
+---
+
+## 📦 Estrutura dos Arquivos
+
+```
+videos/
+  filme1/
+    index.m3u8
+    segment_000.ts
+    segment_001.ts
+```
+
+---
+
+## ✅ Resultado Final
+
+✔ Upload via frontend
+✔ Streaming funcionando
+✔ Sem backend
+✔ Sem Firebase Hosting
+✔ Totalmente automático
+
+---
+
+## 🚀 Possíveis Evoluções
+
+* Streaming adaptativo (multi-bitrate)
+* Autenticação de vídeos
+* UI estilo Netflix
+* Processamento automático com FFmpeg
+
+---
+
+## 🏁 Conclusão
+
+A chave para fazer HLS funcionar no Firebase Storage é:
+
+> Reescrever o `.m3u8` com URLs completas dos segmentos
+
+Sem isso, o streaming não funciona.
+
+---
+
+## 👨‍💻 Autor
+
+Implementação guiada passo a passo com foco em solução prática e produção-ready.
